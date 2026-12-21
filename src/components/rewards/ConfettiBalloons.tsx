@@ -6,7 +6,7 @@
 // Embedded mode (no onContinue) preserved for CakeCuttingParty / PartyScene.
 
 import React, { useEffect, useRef } from "react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import "./balloons.css";
 
 interface Particle {
@@ -144,13 +144,14 @@ function generateFestiveBalloonConfigs(dominantColor: string): BalloonConfig[] {
 }
 
 export default function ConfettiBalloons({ color, active, onContinue }: ConfettiBalloonsProps) {
+  const quiet = useReducedMotion();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const animRef = useRef<number | null>(null);
   const particles = useRef<Particle[]>([]);
   const balloonConfigs = useRef<BalloonConfig[]>([]);
 
   if (balloonConfigs.current.length === 0) {
-    balloonConfigs.current = generateFestiveBalloonConfigs(color);
+    balloonConfigs.current = generateFestiveBalloonConfigs(color || "#7FB069");
   }
 
   // Lock body scroll while overlay is open
@@ -171,7 +172,7 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
 
   // Canvas confetti animation for embedded mode only
   useEffect(() => {
-    if (!active || onContinue) return;
+    if (!active || onContinue || quiet) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -182,7 +183,7 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
     canvas.height = window.innerHeight;
 
     const palette = [color, "#F4D35E", "#F2A6B0", "#7FB069", "#A8DADC", "#F4A259", "#B784A7", "#FF6B6B"];
-    const count = 120;
+    const count = 18;
     particles.current = Array.from({ length: count }, () => ({
       x: Math.random() * canvas.width,
       y: canvas.height * 0.8 + (Math.random() - 0.5) * 200,
@@ -223,7 +224,7 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
       if (animRef.current) cancelAnimationFrame(animRef.current);
       particles.current = [];
     };
-  }, [active, onContinue, color]);
+  }, [active, onContinue, color, quiet]);
 
   if (!active) return null;
 
@@ -262,7 +263,7 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
   // ── Full-screen mode (onContinue provided) — Level 2 Standalone Reward ──
   return (
     <div
-      className="fixed inset-0 z-[60] overflow-hidden allow-motion"
+      className="balloon-stage fixed inset-0 z-[60] overflow-hidden"
       aria-label="Balloon burst celebration"
       role="region"
       style={{
@@ -306,14 +307,14 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
 
       {/* ── 20 Glossy Floating Balloons (Pure CSS Staggered Float) ── */}
       <div className="absolute inset-0 pointer-events-none overflow-hidden allow-motion" aria-hidden="true">
-        {balloonConfigs.current.map((b) => (
+        {balloonConfigs.current.slice(0, quiet ? 3 : 8).map((b, index) => (
           <div
             key={b.id}
             className="balloon-rise-item allow-motion"
             style={{
               left: b.left,
-              bottom: "-140px",
-              animationName: "balloonRise",
+              bottom: quiet ? (15 + index * 22) + "%" : "-140px",
+              animationName: quiet ? "none" : "balloonRise",
               animationDuration: `${b.duration}s`,
               animationDelay: `${b.delay}s`,
               animationTimingFunction: "cubic-bezier(0.25, 0.46, 0.45, 0.94)",
@@ -325,7 +326,7 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
               className="balloon-drift-inner allow-motion"
               style={
                 {
-                  animationName: "balloonDrift",
+                  animationName: quiet ? "none" : "balloonDrift",
                   animationDuration: `${b.swayDuration}s`,
                   animationDelay: `${b.delay}s`,
                   animationTimingFunction: "ease-in-out",
@@ -432,7 +433,7 @@ export default function ConfettiBalloons({ color, active, onContinue }: Confetti
         style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 1.5rem)" }}
         initial={{ opacity: 0, y: 30 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.8, type: "spring", stiffness: 260, damping: 22 }}
+        transition={{ delay: 0, type: "spring", stiffness: 260, damping: 22 }}
       >
         <div className="w-full max-w-sm flex justify-center pointer-events-auto">
           <button

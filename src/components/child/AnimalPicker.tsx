@@ -1,3 +1,4 @@
+import { Companion } from "../world/World";
 import type { FavouriteAnimal } from "../../types/child";
 
 
@@ -22,7 +23,7 @@ const ANIMALS: { id: FavouriteAnimal; label: string; emoji: string }[] = [
 export default function AnimalPicker({ value, onChange }: AnimalPickerProps) {
   return (
     <div className="grid grid-cols-5 gap-2" role="radiogroup" aria-label="Favourite animal">
-      {ANIMALS.map(({ id, label, emoji }) => (
+      {ANIMALS.map(({ id, label }) => (
         <button
           key={id}
           type="button"
@@ -40,7 +41,7 @@ export default function AnimalPicker({ value, onChange }: AnimalPickerProps) {
             }
           `}
         >
-          <span className="text-2xl leading-none" aria-hidden="true">{emoji}</span>
+          <span className="picker-companion" aria-hidden="true"><Companion animal={id}/></span>
           <span className="text-xs font-fredoka text-bark-brown font-semibold">{label}</span>
         </button>
       ))}

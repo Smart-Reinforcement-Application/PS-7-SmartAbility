@@ -1,0 +1,16 @@
+.reward-film-frame { position: relative; width: min(760px, 100%); }
+.reward-film-frame .theatre-film { display: block; width: 100%; }
+.stamp-caption { position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%); color: #fff3cd; background: #203a30; border: 1px solid #e6bd7e; border-radius: 2rem; padding: 3px 16px; font: bold 1.3rem Georgia, serif; pointer-events: none; }
+.stamp-poppers { position: absolute; inset: 5px; pointer-events: none; overflow: hidden; }
+.stamp-poppers > div { position: absolute; top: 60%; }
+.pop-left { left: 3%; }
+.pop-right { right: 3%; }
+.stamp-poppers i { position: absolute; width: 7px; height: 13px; border-radius: 3px; opacity: 0; animation: stamp-pop 950ms var(--delay) ease-out both; }
+@keyframes stamp-pop {
+  0% { opacity: 0; transform: scale(.4); }
+  12% { opacity: 1; }
+  64% { opacity: 1; transform: translate(var(--dx),var(--dy)) rotate(var(--spin)); }
+  100% { opacity: 0; transform: translate(var(--dx),calc(var(--dy) + 20px)) rotate(var(--spin)); }
+}
+@media (prefers-reduced-motion: reduce) { .stamp-poppers { display: none; } }
+.atlas[data-quiet=true] .stamp-poppers { display: none; }

@@ -1,15 +1,12 @@
 import { useState, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useDashboardSounds } from "../components/world/DashboardSounds";
+import { DashboardSoundButton, Masthead, Scene, Squirrel } from "../components/world/World";
 import { collection, onSnapshot, query, orderBy } from "firebase/firestore";
 import { db } from "../firebase";
 import { useAuth } from "../contexts/AuthContext";
 import type { Child } from "../types/child";
 import ChildCard from "../components/home/ChildCard";
-import AddChildCard from "../components/home/AddChildCard";
-import EmptyState from "../components/home/EmptyState";
 import AddChildModal from "../components/child/AddChildModal";
-import Button from "../components/ui/Button";
-import FloatingBackground from "../components/ui/FloatingBackground";
 
 function getGreeting() {
   const h = new Date().getHours();
@@ -18,38 +15,19 @@ function getGreeting() {
   return "Good evening";
 }
 
-// Decorative garden top banner
-function GardenBanner() {
-  return (
-    <svg viewBox="0 0 1200 120" preserveAspectRatio="none" className="w-full h-14 -mb-1 relative z-10" aria-hidden="true">
-      <defs>
-        <linearGradient id="bannerGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="#4A7C59" />
-          <stop offset="100%" stopColor="#7FB069" />
-        </linearGradient>
-      </defs>
-      <rect width="1200" height="120" fill="url(#bannerGrad)" />
-      {/* rolling hills */}
-      <path d="M0 60 Q150 20 300 55 Q450 90 600 45 Q750 0 900 50 Q1050 100 1200 60 L1200 120 L0 120Z"
-        fill="#FDF8EE" />
-      {/* mini trees */}
-      {[80, 280, 520, 760, 1020].map((x, i) => (
-        <g key={i} transform={`translate(${x},52)`}>
-          <rect x="-3" y="8" width="6" height="14" rx="2" fill="#6B4A3D" opacity="0.7" />
-          <ellipse cx="0" cy="4" rx="14" ry="12" fill="#4A7C59" opacity="0.8" />
-          <ellipse cx="0" cy="-2" rx="9" ry="8" fill="#7FB069" opacity="0.8" />
-        </g>
-      ))}
-    </svg>
-  );
-}
-
 export default function HomePage() {
   const { user, logout } = useAuth();
   const [children, setChildren] = useState<Child[]>([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
 
+  const sound = useDashboardSounds("village", !modalOpen);
+  const [editing, setEditing] = useState<Child | undefined>();
+  const [loadError, setLoadError] = useState(false);
+  function openRegister(child?: Child) {
+    setEditing(child);
+    setModalOpen(true);
+  }
   const displayName = user?.displayName?.split(" ")[0] ?? "there";
 
   useEffect(() => {
@@ -73,11 +51,13 @@ export default function HomePage() {
             id: d.id,
             ...(d.data() as Omit<Child, "id">),
           })) as Child[];
+        setLoadError(false);
         setChildren(docs);
         setLoading(false);
       },
       (err) => {
         console.error("Firestore children listener error:", err);
+        setLoadError(true);
         setLoading(false);
       }
     );
@@ -85,114 +65,21 @@ export default function HomePage() {
     return unsub;
   }, [user]);
 
-  return (
-    <div className="min-h-screen bg-cream-bg relative overflow-hidden flex flex-col">
-      {/* Ambient background with clouds and fluttering butterflies */}
-      <FloatingBackground density="medium" />
-
-      {/* ── Header ───────────────────────────────────────────── */}
-      <header className="bg-gradient-to-r from-forest-green to-leaf-green shadow-md shadow-forest-green/20 relative z-10">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <span className="text-3xl" aria-hidden="true">🌿</span>
-            <div>
-              <p className="font-fredoka text-white/80 text-sm leading-tight">
-                {getGreeting()},
-              </p>
-              <h1 className="font-baloo text-xl font-bold text-white leading-tight">
-                {displayName}! 👋
-              </h1>
-            </div>
-          </div>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={logout}
-            id="logout-button"
-            className="border-white/30 text-white hover:bg-white/20 hover:text-white"
-          >
-            Log out
-          </Button>
-        </div>
-      </header>
-
-      {/* Decorative garden banner */}
-      <GardenBanner />
-
-      {/* ── Main content ─────────────────────────────────────── */}
-      <main className="max-w-5xl mx-auto px-4 pb-16 relative z-10">
-
-        {/* Section heading */}
-        <div className="flex items-center justify-between mb-6">
-          <div>
-            <h2 className="font-baloo text-2xl font-bold text-bark-brown">
-              Your Gardens
-            </h2>
-            {children.length > 0 && (
-              <p className="font-fredoka text-sm text-soil-brown/60 mt-0.5">
-                {children.length} {children.length === 1 ? "garden" : "gardens"} growing 🌱
-              </p>
-            )}
-          </div>
-          {children.length > 0 && (
-            <Button
-              variant="primary"
-              size="sm"
-              onClick={() => setModalOpen(true)}
-              id="header-add-child"
-            >
-              + Add Child
-            </Button>
-          )}
-        </div>
-
-        {/* Loading skeleton */}
-        {loading && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            {[1, 2, 3].map((i) => (
-              <div key={i} className="h-56 rounded-3xl bg-white/50 animate-pulse" />
-            ))}
-          </div>
-        )}
-
-        {/* Empty state */}
-        {!loading && children.length === 0 && (
-          <EmptyState onAddChild={() => setModalOpen(true)} />
-        )}
-
-        {/* Children grid */}
-        {!loading && children.length > 0 && (
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
-            <AnimatePresence>
-              {children.map((child, i) => (
-                <motion.div
-                  key={child.id}
-                  initial={{ opacity: 0, scale: 0.75, y: 20 }}
-                  animate={{ opacity: 1, scale: 1, y: 0 }}
-                  transition={{
-                    type: "spring",
-                    stiffness: 300,
-                    damping: 22,
-                    delay: i * 0.06,
-                  }}
-                >
-                  <ChildCard child={child} />
-                </motion.div>
-              ))}
-            </AnimatePresence>
-
-            {/* Add child card — always last */}
-            <AddChildCard onClick={() => setModalOpen(true)} />
-          </div>
-        )}
-      </main>
-
-      {/* Add Child Modal */}
-      <AddChildModal
-        isOpen={modalOpen}
-        onClose={() => setModalOpen(false)}
-        onChildAdded={() => {}}
-      />
-    </div>
-  );
+  return <div className="village-page">
+    <Masthead to="/home"><a className="nav-worlds" href="#profiles">Child profiles</a><button type="button" className="nav-door" id="logout-button" onClick={logout}>Log out</button><DashboardSoundButton {...sound}/></Masthead>
+    <main><Scene className="home-scene" dashboardVideo covered={modalOpen}><div className="scene-copy">
+      <h1>{getGreeting()},<br/><em>{displayName}.</em></h1>
+      <p className="scene-summary">Pick a child to play, or add a new child.</p>
+      <div className="scene-actions"><a className="gold-button" href="#profiles">Choose a child ↓</a>
+        <button id="header-add-child" className="trail-link" type="button" onClick={() => openRegister()}>Add child +</button></div></div>
+      <Squirrel onGreet={sound.greet} message="Tap a name to play!"/>
+    </Scene><section id="profiles" className="village-register content-width"><div className="atlas-heading"><div>
+      <h2>Your children</h2></div>
+      <button className="line-button" type="button" onClick={() => openRegister()}>+ Add child</button></div>
+      {loading ? <p role="status">Loading profiles…</p> : loadError ? <p role="alert">We couldn’t load the profiles. Check your connection and try again.</p> :
+        children.length ? <ul className="explorer-list">{children.map(child => <li key={child.id}><ChildCard child={child} onEdit={() => openRegister(child)}/></li>)}</ul> :
+        <div className="empty-register"><img src="/worlds/squirrel.webp" alt="" width="80"/><div><h3>Add your first child</h3><p>Pick their favourite animal and a place to play.</p></div></div>}
+    </section></main>
+    {modalOpen && <AddChildModal key={editing?.id ?? "new"} child={editing} isOpen={modalOpen} onClose={() => setModalOpen(false)} onChildAdded={() => {}}/>}
+  </div>;
 }

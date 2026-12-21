@@ -163,7 +163,6 @@ function playCelebrationCheer() {
 export default function CakeCuttingParty({ child, onComplete }: CakeCuttingPartyProps) {
   const [stage, setStage] = useState<PartyStage>(1);
   const [isSwiping, setIsSwiping] = useState(false);
-  const [swipeDistance, setSwipeDistance] = useState(0);
   const [hasCutSuccessfully, setHasCutSuccessfully] = useState(false);
 
   const startPointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -219,7 +218,6 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
     (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
     startPointerRef.current = { x: e.clientX, y: e.clientY };
     setIsSwiping(true);
-    setSwipeDistance(0);
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
@@ -227,7 +225,6 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
     const dx = e.clientX - startPointerRef.current.x;
     const dy = e.clientY - startPointerRef.current.y;
     const dist = Math.hypot(dx, dy);
-    setSwipeDistance(dist);
 
     // Threshold check (50px swipe across cake)
     if (dist >= 50) {
@@ -244,7 +241,6 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
     if (!hasCutSuccessfully) {
       // Incomplete swipe allows child to try again immediately
       setIsSwiping(false);
-      setSwipeDistance(0);
       startPointerRef.current = null;
     }
   };
@@ -261,7 +257,7 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-bark-brown/95 backdrop-blur-md p-4 overflow-hidden select-none">
+    <div className="cake-stage fixed inset-0 z-50 flex flex-col items-center justify-center bg-bark-brown/95 backdrop-blur-md p-4 overflow-hidden select-none">
       {/* Confetti and Balloons layer for Stages 3, 4, 5 */}
       {stage >= 3 && (
         <ConfettiBalloons color={child.favouriteColor} active />
@@ -307,13 +303,13 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
                 exit={{ opacity: 0, y: 10 }}
               >
                 <span className="inline-block bg-flower-orange/20 text-flower-orange font-fredoka text-xs font-bold px-3 py-1 rounded-full mb-1">
-                  ✨ Interactive Slice
+                  🎂 Cut the cake
                 </span>
                 <h2 className="font-baloo text-3xl font-extrabold text-bark-brown">
                   Swipe across the cake!
                 </h2>
                 <p className="font-fredoka text-sm text-soil-brown/80 mt-1">
-                  Use your finger or mouse to make a clean slice across the cake!
+                  Drag across the cake, or press Enter.
                 </p>
               </motion.div>
             )}
@@ -351,7 +347,7 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
                   Great job, {child.name}! ⭐
                 </h2>
                 <p className="font-fredoka text-sm text-soil-brown/70 mt-1">
-                  Here's your special celebratory slice!
+                  Here’s your slice!
                 </p>
               </motion.div>
             )}
@@ -492,7 +488,15 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
               onPointerUp={handlePointerUp}
               onPointerCancel={handlePointerUp}
               id="interactive-cake-target"
-              aria-label="Swipeable cake"
+              role={stage === 2 ? "button" : undefined}
+              tabIndex={stage === 2 ? 0 : undefined}
+              onKeyDown={event => {
+                if (stage === 2 && (event.key === "Enter" || event.key === " ")) {
+                  event.preventDefault();
+                  triggerSuccessfulCut();
+                }
+              }}
+              aria-label="Cut the cake"
             >
               {/* Left Cake Half */}
               <motion.div
@@ -654,8 +658,8 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
             <div className="h-14 flex flex-col items-center justify-center">
               <span className="font-fredoka text-xs text-soil-brown/70 font-medium">
                 {isSwiping
-                  ? `Swipe distance: ${Math.round(swipeDistance)}px / 50px`
-                  : "Touch/click & drag across the cake to cut"}
+                  ? "Keep going!"
+                  : "Drag to cut the cake"}
               </span>
             </div>
           )}
@@ -671,7 +675,7 @@ export default function CakeCuttingParty({ child, onComplete }: CakeCuttingParty
           {stage === 4 && (
             <div className="h-14 flex items-center">
               <span className="font-fredoka text-xs text-soil-brown/60">
-                Offering reward slice... ⭐
+                A slice for you! ⭐
               </span>
             </div>
           )}

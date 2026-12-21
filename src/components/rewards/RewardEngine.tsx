@@ -156,6 +156,7 @@ export default function RewardEngine({ level, child, onComplete }: RewardEngineP
     return (
       <RewardVideoModal
         videoSrc={`/rewards/stamp/${stampPick.filename}`}
+        stamp
         label={stampPick.label}
         onContinue={handleClaimReward}
       />

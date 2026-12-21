@@ -152,16 +152,16 @@ function StickerCard({ entry, index }: { entry: StickerEntry; index: number }) {
   return (
     <motion.div
       key={entry.id}
-      className="bg-white/80 rounded-3xl p-4 border-2 shadow-sm"
+      className="sticker-entry p-4"
       style={{ borderColor: accentColor + "50" }}
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ delay: index * 0.04 }}
+      transition={{ delay: Math.min(index, 5) * 0.03 }}
     >
       {/* Level badge */}
       <div
         className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-fredoka font-semibold text-white mb-2"
-        style={{ background: accentColor }}
+        style={{ background: "#294338", borderLeft: "4px solid " + accentColor }}
       >
         Lv {entry.level} — {LEVEL_LABELS[entry.level]}
       </div>
@@ -182,7 +182,7 @@ export default function StickerSheetGallery({ entries }: StickerSheetGalleryProp
       <div className="flex flex-col items-center gap-3 py-10 text-center">
         <span className="text-5xl" aria-hidden="true">🌱</span>
         <p className="font-fredoka text-soil-brown/60 text-base">
-          No stickers yet — trigger a reward to start!
+          Your first sticker will appear here when you complete a reward.
         </p>
       </div>
     );

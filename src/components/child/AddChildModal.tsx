@@ -1,10 +1,10 @@
 // src/components/child/AddChildModal.tsx
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { collection, addDoc, serverTimestamp } from "firebase/firestore";
+import { collection, addDoc, doc, updateDoc, serverTimestamp } from "firebase/firestore";
 import { db } from "../../firebase";
 import { useAuth } from "../../contexts/AuthContext";
-import type { FavouriteAnimal, StickerTheme, NewChildData } from "../../types/child";
+import type { Child, FavouriteAnimal, StickerTheme, NewChildData } from "../../types/child";
 import Button from "../ui/Button";
 import ColorSwatchPicker from "./ColorSwatchPicker";
 import AnimalPicker from "./AnimalPicker";
@@ -12,6 +12,7 @@ import StickerThemePicker from "./StickerThemePicker";
 import TagInput from "./TagInput";
 
 interface AddChildModalProps {
+  child?: Child;
   isOpen: boolean;
   onClose: () => void;
   onChildAdded: () => void;
@@ -22,6 +23,7 @@ interface FormState {
   age: string;
   favouriteColor: string;
   favouriteAnimal: FavouriteAnimal | "";
+  petName: string;
   stickerTheme: StickerTheme | "";
   culturalInterests: string[];
 }
@@ -31,17 +33,37 @@ const EMPTY: FormState = {
   age: "",
   favouriteColor: "#7FB069",
   favouriteAnimal: "",
+  petName: "",
   stickerTheme: "",
   culturalInterests: [],
 };
 
-const STEPS = ["About", "Preferences", "Interests"] as const;
+const STEPS = ["About", "Favourites", "Interests"] as const;
 
 const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChildModalProps) {
+export default function AddChildModal({ isOpen, onClose, onChildAdded, child }: AddChildModalProps) {
   const { user } = useAuth();
-  const [form, setForm] = useState<FormState>(EMPTY);
+  const [original] = useState<FormState>(() => child ? {
+    name: child.name, age: String(child.age), favouriteColor: child.favouriteColor ?? EMPTY.favouriteColor,
+    favouriteAnimal: child.favouriteAnimal ?? "", petName: child.petName ?? "", stickerTheme: child.stickerTheme ?? "", culturalInterests: child.culturalInterests ?? [],
+  } : EMPTY);
+  const [form, setForm] = useState(original);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const element = dialog.current;
+    element?.showModal();
+    return () => {
+      element?.close();
+      clearTimeout(timer.current);
+      document.body.style.overflow = previous;
+      opener?.focus();
+    };
+  }, []);
   const [step, setStep] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -55,6 +77,7 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
   };
 
   const handleClose = () => {
+    if (loading || celebrating) return;
     reset();
     onClose();
   };
@@ -76,11 +99,25 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
     setLoading(true);
     setError("");
     try {
+      if (child) {
+        const edits: Partial<Pick<Child, "name" | "age" | "favouriteColor" | "favouriteAnimal" | "petName" | "stickerTheme" | "culturalInterests">> = {};
+        if (form.name.trim() !== original.name) edits.name = form.name.trim();
+        if (parseInt(form.age) !== Number(original.age)) edits.age = parseInt(form.age);
+        if (form.favouriteAnimal && form.favouriteAnimal !== original.favouriteAnimal) edits.favouriteAnimal = form.favouriteAnimal;
+        if (form.petName.trim() !== original.petName) edits.petName = form.petName.trim();
+        if (form.stickerTheme && form.stickerTheme !== original.stickerTheme) edits.stickerTheme = form.stickerTheme;
+        if (form.favouriteColor !== original.favouriteColor) edits.favouriteColor = form.favouriteColor;
+        if (JSON.stringify(form.culturalInterests) !== JSON.stringify(original.culturalInterests)) edits.culturalInterests = form.culturalInterests;
+        if (Object.keys(edits).length) await updateDoc(doc(db, "parents", user.uid, "children", child.id), edits);
+        onClose();
+        return;
+      }
       const data: Omit<NewChildData, "id"> = {
         name: form.name.trim(),
         age: parseInt(form.age),
         favouriteColor: form.favouriteColor,
         favouriteAnimal: form.favouriteAnimal as FavouriteAnimal,
+        ...(form.petName.trim() && { petName: form.petName.trim() }),
         stickerTheme: form.stickerTheme as StickerTheme,
         culturalInterests: form.culturalInterests,
         gardenStage: "seed",
@@ -92,51 +129,26 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
         createdAt: serverTimestamp(),
       });
       setCelebrating(true);
-      setTimeout(() => {
+      timer.current = window.setTimeout(() => {
         setCelebrating(false);
         reset();
         onChildAdded();
         onClose();
       }, 1800);
     } catch {
-      setError("Something went wrong planting the garden. Please try again!");
+      setError("We couldn’t save this profile. Please try again.");
     } finally {
       setLoading(false);
     }
   };
 
+  if (!isOpen) return null;
   return (
-    <AnimatePresence>
-      {isOpen && (
-        <>
-          {/* Backdrop */}
-          <motion.div
-            key="backdrop"
-            initial={reduced ? {} : { opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={reduced ? {} : { opacity: 0 }}
-            onClick={handleClose}
-            className="fixed inset-0 z-40 bg-bark-brown/30 backdrop-blur-sm"
-          />
-
-          {/* Modal */}
-          <motion.div
-            key="modal"
-            initial={reduced ? {} : { opacity: 0, scale: 0.9, y: 40 }}
-            animate={{ opacity: 1, scale: 1, y: 0 }}
-            exit={reduced ? {} : { opacity: 0, scale: 0.9, y: 40 }}
-            transition={{ type: "spring", stiffness: 380, damping: 28 }}
-            className="fixed inset-0 z-50 flex items-center justify-center p-4"
-          >
-            <div
-              className="
-                bg-cream-bg rounded-3xl shadow-2xl shadow-bark-brown/20
-                w-full max-w-lg max-h-[90vh] overflow-y-auto
-                border border-white/60
-              "
-              onClick={(e) => e.stopPropagation()}
-            >
-              {/* Celebration overlay */}
+    <dialog ref={dialog} className="passport-dialog" aria-labelledby="passport-title"
+      onCancel={e => { e.preventDefault(); handleClose(); }}
+      onClick={e => { if (e.target === e.currentTarget) handleClose(); }}>
+      <div className="passport relative w-full max-w-lg max-h-[90vh] overflow-y-auto">
+        {/* Celebration overlay */}
               <AnimatePresence>
                 {celebrating && (
                   <motion.div
@@ -150,7 +162,7 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
                       transition={{ duration: 0.8, repeat: 1 }}
                       className="text-8xl mb-4"
                     >
-                      🌱
+                      <img src="/worlds/squirrel.webp" alt="" width="100"/>
                     </motion.div>
                     <p className="font-baloo text-2xl font-bold text-forest-green text-center px-6">
                       {form.name}'s garden<br />has been planted!
@@ -172,11 +184,10 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
               </AnimatePresence>
 
               {/* Header */}
-              <div className="bg-gradient-to-r from-forest-green to-leaf-green px-6 py-5 rounded-t-3xl relative">
-                <h2 className="font-baloo text-xl font-bold text-white">
-                  🌱 Add a New Child
+              <div className="passport-cover">
+                <h2 id="passport-title">{child ? "Edit child" : "Add a child"}
                 </h2>
-                <p className="text-white/70 font-fredoka text-sm">Plant a new garden together</p>
+                <p className="text-white/70 font-fredoka text-sm">{child ? child.name : "Tell us about your child"}</p>
                 <button
                   onClick={handleClose}
                   aria-label="Close modal"
@@ -288,8 +299,14 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
                         </div>
                       </div>
                       <div>
+                        <label htmlFor="child-pet-name" className={labelClass}>What would you like to name your pet? <span className="font-normal">(optional)</span></label>
+                        <input id="child-pet-name" type="text" maxLength={40} autoComplete="off"
+                          value={form.petName} onChange={e => setForm({ ...form, petName: e.target.value })}
+                          className={inputClass}/>
+                      </div>
+                      <div>
                         <label className={labelClass}>
-                          Sticker theme <span className="text-flower-pink">*</span>
+                          Pick a world <span className="text-flower-pink">*</span>
                         </label>
                         <div className="mt-2">
                           <StickerThemePicker
@@ -313,11 +330,11 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
                     >
                       <div>
                         <label className={labelClass}>
-                          Cultural interests
+                          Things they like
                           <span className="text-soil-brown/50 font-normal ml-1">(optional)</span>
                         </label>
                         <p className="text-xs font-fredoka text-soil-brown/60 mb-2">
-                          Add things they love — languages, traditions, hobbies…
+                          Add a hobby, a language, or a family tradition.
                         </p>
                         <TagInput
                           value={form.culturalInterests}
@@ -364,16 +381,13 @@ export default function AddChildModal({ isOpen, onClose, onChildAdded }: AddChil
                       disabled={loading || !canProceed()}
                       className="flex-1"
                     >
-                      {loading ? "Planting…" : "🌱 Plant Garden!"}
+                      {loading ? "Saving…" : child ? "Save changes" : "Save profile"}
                     </Button>
                   )}
                 </div>
               </div>
             </div>
-          </motion.div>
-        </>
-      )}
-    </AnimatePresence>
+    </dialog>
   );
 }
 

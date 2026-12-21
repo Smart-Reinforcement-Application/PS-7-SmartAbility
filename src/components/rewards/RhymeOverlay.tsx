@@ -23,46 +23,6 @@ interface RhymeOverlayProps {
   onContinue: () => void;
 }
 
-// Decorative blurred leaf/petal shapes for the background layer
-function BotanicalBackdrop() {
-  return (
-    <div className="absolute inset-0 overflow-hidden pointer-events-none" aria-hidden="true">
-      {/* Large soft blurred circles — garden palette */}
-      <div
-        className="absolute rounded-full blur-3xl opacity-40"
-        style={{ width: 420, height: 420, top: "-10%", left: "-12%", background: "radial-gradient(circle, #4A7C59, #7FB069)" }}
-      />
-      <div
-        className="absolute rounded-full blur-3xl opacity-30"
-        style={{ width: 360, height: 360, top: "20%", right: "-15%", background: "radial-gradient(circle, #A8DADC, #7FB069)" }}
-      />
-      <div
-        className="absolute rounded-full blur-3xl opacity-35"
-        style={{ width: 300, height: 300, bottom: "-5%", left: "20%", background: "radial-gradient(circle, #F4D35E55, #7FB06955)" }}
-      />
-      <div
-        className="absolute rounded-full blur-2xl opacity-25"
-        style={{ width: 250, height: 250, bottom: "15%", right: "5%", background: "radial-gradient(circle, #F2A6B0, #B784A7)" }}
-      />
-
-      {/* Scattered leaf emojis — blurred and faint */}
-      {["🍃", "🌿", "🍀", "🌱", "🍃", "🌿"].map((leaf, i) => (
-        <span
-          key={i}
-          className="absolute text-6xl opacity-20 blur-sm select-none"
-          style={{
-            top: `${[8, 65, 30, 80, 15, 55][i]}%`,
-            left: `${[5, 10, 85, 78, 50, 92][i]}%`,
-            transform: `rotate(${[15, -25, 40, -10, 30, -20][i]}deg) scale(${[1.5, 1.2, 1.8, 1.3, 1.1, 1.6][i]})`,
-          }}
-        >
-          {leaf}
-        </span>
-      ))}
-    </div>
-  );
-}
-
 export default function RhymeOverlay({ rhyme, onContinue }: RhymeOverlayProps) {
   const [currentLine, setCurrentLine] = useState(0);
   const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -113,7 +73,7 @@ export default function RhymeOverlay({ rhyme, onContinue }: RhymeOverlayProps) {
   return (
     <motion.div
       key="rhyme-fullscreen"
-      className="fixed inset-0 z-[60] flex flex-col items-center justify-center overflow-hidden"
+      className="rhyme-stage fixed inset-0 z-[60] flex flex-col items-center justify-center overflow-hidden"
       style={{
         background: "linear-gradient(145deg, #1a3d1f 0%, #2d5a27 20%, #4A7C59 50%, #6aab5e 70%, #A8DADC 100%)",
       }}
@@ -123,7 +83,7 @@ export default function RhymeOverlay({ rhyme, onContinue }: RhymeOverlayProps) {
       transition={{ duration: 0.4 }}
     >
       {/* Blurred botanical background shapes */}
-      <BotanicalBackdrop />
+
 
       {/* CheerOverlay fires on top of everything */}
       <CheerOverlay active />
@@ -146,7 +106,7 @@ export default function RhymeOverlay({ rhyme, onContinue }: RhymeOverlayProps) {
 
         {/* ── Glass lyric panel ───────────────────────────────── */}
         <div
-          className="w-full rounded-[32px] px-8 py-8 flex flex-col items-center gap-5 relative overflow-hidden"
+          className="rhyme-book w-full rounded-[32px] px-8 py-8 flex flex-col items-center gap-5 relative overflow-hidden"
           style={{
             background: "rgba(255, 255, 255, 0.14)",
             backdropFilter: "blur(24px) saturate(180%)",
@@ -196,7 +156,7 @@ export default function RhymeOverlay({ rhyme, onContinue }: RhymeOverlayProps) {
                   className="font-fredoka text-center leading-snug"
                   style={{
                     fontSize: "clamp(1rem, 3.5vw, 1.2rem)",
-                    color: "rgba(255,255,255,0.48)",
+                    color: "rgba(255,255,255,0.84)",
                     textShadow: "0 1px 8px rgba(0,0,0,0.25)",
                   }}
                   initial={{ opacity: 0 }}
@@ -245,7 +205,7 @@ export default function RhymeOverlay({ rhyme, onContinue }: RhymeOverlayProps) {
         style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 1.5rem)" }}
         initial={{ opacity: 0, y: 30 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ delay: 0.7, type: "spring", stiffness: 260, damping: 22 }}
+        transition={{ delay: 0, type: "spring", stiffness: 260, damping: 22 }}
       >
         <div className="px-6 pt-10 pb-4 w-full max-w-sm bg-gradient-to-t from-black/50 via-black/25 to-transparent flex justify-center">
           <button

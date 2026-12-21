@@ -10,7 +10,7 @@ export const SCANNER_CONFIG = {
   guideInsetRatio: 0.12,
 } as const;
 
-/** Active production gesture-v2 order: thumbs-up, V, OK, fist, background. */
+/** V2 stays five-way. Its last output is background, never the Level 5 reward. */
 export const GESTURE_LABELS = ["1", "2", "3", "4", "background"] as const;
 /** Retained only for the explicit legacy-model rollback profile. */
 export const LEGACY_GESTURE_LABELS = ["1", "2", "3", "4", "5", "background"] as const;
@@ -70,6 +70,60 @@ export function evaluateScores(
   return { kind: "candidate", level: level as RewardLevel, confidence: top.probability, margin };
 }
 
+type HandPoint = { x: number; y: number; z: number };
+type GestureCategory = { categoryName: string; score: number };
+
+const PALM_CONFIG = {
+  minConfidence: 0.58,
+  minThumbClearance: 0.4,
+  minTipSeparation: 0.55,
+} as const;
+
+function isVisibleOpenPalm(hand: readonly HandPoint[], handedness?: string): boolean {
+  if (hand.some(({ x, y }) => !(x >= 0 && x <= 1 && y >= 0 && y <= 1))) return false;
+
+  const wrist = hand[0];
+  const thumb = hand[4];
+  const indexBase = hand[5];
+  const littleBase = hand[17];
+  // On the unmirrored frame, the winding of the knuckles reverses for the back of a hand.
+  const cross = (indexBase.x - wrist.x) * (littleBase.y - wrist.y)
+    - (indexBase.y - wrist.y) * (littleBase.x - wrist.x);
+  const facing = handedness === "Left" ? cross > 0 : handedness === "Right" && cross < 0;
+  const distance = (a: HandPoint, b: HandPoint) => Math.hypot(a.x - b.x, a.y - b.y);
+  const palmWidth = distance(indexBase, littleBase);
+  // Only validate a model-proposed palm. Reject a folded finger or a pinched OK sign.
+  const folded = [8, 12, 16, 20].some(tip => distance(wrist, hand[tip]) <= distance(wrist, hand[tip - 2]));
+  if (folded) return false;
+  return facing && palmWidth > 0
+    && distance(thumb, indexBase) >= PALM_CONFIG.minThumbClearance * palmWidth
+    && distance(thumb, hand[8]) >= PALM_CONFIG.minTipSeparation * palmWidth;
+}
+
+/** MediaPipe supplies one top gesture alongside the landmarks classified by V2. */
+export function evaluateGestureFrame(
+  scores: readonly number[],
+  hand: readonly HandPoint[],
+  gesture: GestureCategory | undefined,
+  handedness: string | undefined,
+): FrameDecision {
+  if (hand.length !== 21 || scores.length !== GESTURE_LABELS.length
+    || scores.some(score => !Number.isFinite(score) || score < 0 || score > 1)) {
+    return { kind: "background" };
+  }
+  const v2 = evaluateScores(GESTURE_LABELS, scores);
+  if (gesture?.categoryName !== "Open_Palm") return v2;
+
+  const confidence = gesture.score;
+  // The remaining probability bounds the runner-up even when only the top label is exposed.
+  const margin = confidence - (1 - confidence);
+  if (!Number.isFinite(confidence) || confidence > 1 || confidence < PALM_CONFIG.minConfidence
+    || margin < SCANNER_CONFIG.minMargin || v2.kind === "candidate" || !isVisibleOpenPalm(hand, handedness)) {
+    return { kind: "background" };
+  }
+  return { kind: "candidate", level: 5, confidence, margin };
+}
+
 export function addVote(window: Array<RewardLevel | null>, vote: RewardLevel | null): Array<RewardLevel | null> {
   return [...window, vote].slice(-SCANNER_CONFIG.windowSize);
 }
@@ -100,8 +154,8 @@ export function canTriggerReward(
 }
 
 /** Normalizes 21 MediaPipe landmarks around the wrist and palm size. */
-export function normalizeHandLandmarks(landmarks: ReadonlyArray<{ x: number; y: number; z: number }>): number[] | null {
-  if (landmarks.length !== 21) return null;
+export function normalizeHandLandmarks(landmarks: readonly HandPoint[]): number[] | null {
+  if (landmarks.length !== 21 || landmarks.some(({ x, y, z }) => !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z))) return null;
 
   const wrist = landmarks[0];
   const middleMcp = landmarks[9];

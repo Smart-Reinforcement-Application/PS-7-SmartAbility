@@ -56,7 +56,7 @@ function playCheer() {
   }
 }
 
-const HANDS = ["👏", "👏", "👏", "👏", "👏"];
+const HANDS = ["✦", "✧", "✦"];
 
 export default function CheerOverlay({ active }: CheerOverlayProps) {
   useEffect(() => {
@@ -83,8 +83,8 @@ export default function CheerOverlay({ active }: CheerOverlayProps) {
               y: [0, -8, 0],
             }}
             transition={{
-              duration: 0.5,
-              repeat: Infinity,
+              duration: 1,
+              repeat: 1,
               repeatDelay: 0.1,
               delay: i * 0.08,
               ease: "easeInOut",

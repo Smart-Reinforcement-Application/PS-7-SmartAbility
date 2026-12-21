@@ -1,128 +1,113 @@
-// src/components/rewards/RewardVideoModal.tsx
-// Level 1 & 3 — true full-screen video reward.
-// Video fills the entire viewport (object-cover).
-// A blurred copy of the video plays behind as an aesthetic backdrop for any
-// letterboxed areas. Continue button floats at the bottom with safe-area insets.
-// Body scroll is locked while open and restored on unmount.
-
-import { useState, useRef, useEffect } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
+import { motion } from "framer-motion";
+import "./stampCelebration.css";
 
 interface RewardVideoModalProps {
   videoSrc: string;
   label: string;
+  stamp?: boolean;
   onContinue: () => void;
 }
 
-export default function RewardVideoModal({ videoSrc, label, onContinue }: RewardVideoModalProps) {
-  const [muted, setMuted] = useState(false);
+const muteKey = "yapaway.stampMuted";
+function rememberedMute() {
+  try { return localStorage.getItem(muteKey) === "true"; }
+  catch { return false; }
+}
+
+function StampPoppers() {
+  return <div className="stamp-poppers" aria-hidden="true">
+    {[-1, 1].map(side => <div key={side} className={side === 1 ? "pop-left" : "pop-right"}>
+      {["#ffe396", "#f69e9d", "#9ad6ca", "#b3a1ef", "#fff4d1", "#f4bf76"].map((color, index) =>
+        <i key={color} style={{
+          "--dx": side * (10 + index * 12) + "px",
+          "--dy": -(37 + (index % 3) * 22) + "px",
+          "--spin": side * (32 + index * 19) + "deg",
+          "--delay": (index % 2) * 75 + (side === 1 ? 0 : 135) + "ms",
+          backgroundColor: color,
+        } as CSSProperties}/>)}
+    </div>)}
+  </div>;
+}
+
+export default function RewardVideoModal({ videoSrc, label, stamp = false, onContinue }: RewardVideoModalProps) {
+  const [muted, setMuted] = useState(() => stamp && rememberedMute());
+  const [needsTap, setNeedsTap] = useState(false);
+  const mutedRef = useRef(muted);
   const videoRef = useRef<HTMLVideoElement>(null);
-  const bgVideoRef = useRef<HTMLVideoElement>(null);
+  const cheerRef = useRef<HTMLAudioElement>(null);
+  const playback = useRef({ generation: 0 }).current;
 
-  // Lock body scroll while overlay is open
-  useEffect(() => {
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = prev;
-    };
-  }, []);
-
-  // Auto-play safety — browsers may block unmuted autoplay
-  useEffect(() => {
-    const tryPlay = async (el: HTMLVideoElement | null) => {
-      if (!el) return;
-      try {
-        await el.play();
-      } catch {
-        setMuted(true);
+  const play = useCallback(async (sound: boolean) => {
+    const video = videoRef.current;
+    const cheer = cheerRef.current;
+    if (!video) return;
+    const current = ++playback.generation;
+    video.muted = !sound;
+    video.volume = 1;
+    const media = [video.play()];
+    if (cheer) {
+      cheer.pause();
+      if (sound) {
+        cheer.currentTime = 0;
+        cheer.volume = 0.7;
+        media.push(cheer.play());
       }
-    };
-    tryPlay(videoRef.current);
-    tryPlay(bgVideoRef.current);
-  }, [videoSrc]);
+    }
+    const results = await Promise.allSettled(media);
+    if (current !== playback.generation) return;
+    const blocked = sound && results.some(result => result.status === "rejected" && result.reason?.name === "NotAllowedError");
+    setNeedsTap(blocked);
+    if (blocked) {
+      cheer?.pause();
+      video.muted = true;
+      void video.play().catch(() => {});
+    }
+  }, [playback]);
 
-  // Sync mute state to background video
   useEffect(() => {
-    if (bgVideoRef.current) bgVideoRef.current.muted = true; // bg is always muted
-  }, []);
+    const previous = document.body.style.overflow;
+    const video = videoRef.current;
+    const cheer = cheerRef.current;
+    document.body.style.overflow = "hidden";
+    // Defer until after React's development-only effect replay. The video can loop independently.
+    const timer = window.setTimeout(() => void play(!mutedRef.current), 0);
+    return () => {
+      window.clearTimeout(timer);
+      ++playback.generation;
+      video?.pause();
+      cheer?.pause();
+      document.body.style.overflow = previous;
+    };
+  }, [videoSrc, play, playback]);
 
-  return (
-    <AnimatePresence>
-      <motion.div
-        key="video-fullscreen"
-        className="fixed inset-0 z-[60] bg-black"
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        transition={{ duration: 0.3 }}
-      >
-        {/* ── Blurred backdrop (always muted, for aesthetic fill behind letterboxed areas) */}
-        <video
-          ref={bgVideoRef}
-          src={videoSrc}
-          autoPlay
-          loop
-          playsInline
-          muted
-          aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-60 pointer-events-none"
-        />
+  function toggleSound() {
+    const enable = muted || needsTap;
+    mutedRef.current = !enable;
+    setMuted(!enable);
+    if (stamp) {
+      try { localStorage.setItem(muteKey, String(!enable)); } catch { /* Private browsing may disable storage. */ }
+    }
+    void play(enable);
+  }
 
-        {/* ── Foreground video — object-cover fills viewport, slight priority crop */}
-        <video
-          ref={videoRef}
-          src={videoSrc}
-          autoPlay
-          loop
-          playsInline
-          muted={muted}
-          className="absolute inset-0 w-full h-full object-cover"
-        />
-
-        {/* ── Label chip — top-left floating */}
-        <div className="absolute top-4 left-4 z-20 bg-black/55 backdrop-blur-sm rounded-full px-4 py-1.5 border border-white/20">
-          <span className="font-fredoka text-sm text-white font-semibold select-none">
-            ✨ {label}
-          </span>
-        </div>
-
-        {/* ── Sound toggle — top-right floating */}
-        <button
-          onClick={() => setMuted(!muted)}
-          className="absolute top-4 right-4 z-20 bg-black/55 hover:bg-black/80 text-white rounded-full p-2.5 border border-white/20 transition-all active:scale-95 cursor-pointer backdrop-blur-sm"
-          aria-label={muted ? "Unmute video" : "Mute video"}
-          id="video-mute-toggle"
-        >
-          <span className="text-xl leading-none flex items-center justify-center w-6 h-6 select-none">
-            {muted ? "🔇" : "🔊"}
-          </span>
-        </button>
-
-        {/* ── Continue button — bottom floating with safe-area inset (no dark scrim) */}
-        <div
-          className="absolute bottom-0 left-0 right-0 z-20 flex justify-center px-6 pointer-events-none"
-          style={{ paddingBottom: "max(env(safe-area-inset-bottom, 0px), 1.5rem)" }}
-        >
-          <div className="w-full max-w-sm flex justify-center pointer-events-auto">
-            <button
-              onClick={onContinue}
-              className="
-                w-full px-8 py-4 rounded-3xl
-                bg-gradient-to-r from-forest-green to-leaf-green
-                border-b-4 border-forest-green/70
-                text-white font-baloo text-xl font-bold
-                shadow-2xl shadow-black/60 drop-shadow-xl
-                hover:brightness-110 active:scale-95 active:border-b-0 active:mt-1
-                transition-all cursor-pointer text-center
-              "
-              id="video-continue-btn"
-            >
-              Continue 🌱
-            </button>
-          </div>
-        </div>
-      </motion.div>
-    </AnimatePresence>
-  );
+  const soundOff = muted || needsTap;
+  return <motion.div className="reward-theatre fixed inset-0 z-[60]"
+    initial={{ opacity: .95 }} animate={{ opacity: 1 }} transition={{ duration: .2 }}>
+    <header className="theatre-heading"><h2>{label}</h2>
+      <button type="button" id="video-mute-toggle" aria-pressed={!soundOff} aria-label="Reward sound" onClick={toggleSound}>
+        {needsTap ? "Tap for sound" : soundOff ? "Sound off" : "Sound on"}
+      </button>
+    </header>
+    <div className="reward-film-frame">
+      <video ref={videoRef} className="theatre-film" src={videoSrc} loop playsInline aria-label={label}/>
+      {stamp && <><StampPoppers/><span className="stamp-caption">Yay!</span>
+        <audio ref={cheerRef} src="/rewards/audio/stamp-yay.mp3" preload="auto"
+          onPlaying={() => { if (videoRef.current) videoRef.current.volume = .22; }}
+          onPause={() => { if (videoRef.current) videoRef.current.volume = 1; }}
+          onEnded={() => { if (videoRef.current) videoRef.current.volume = 1; }}/>
+      </>}
+    </div>
+    <button className="gold-button" type="button" id="video-continue-btn" onClick={onContinue}>Continue →</button>
+  </motion.div>;
 }

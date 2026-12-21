@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import * as tf from "@tensorflow/tfjs";
-import { FilesetResolver, HandLandmarker } from "@mediapipe/tasks-vision";
+import { FilesetResolver, GestureRecognizer, HandLandmarker } from "@mediapipe/tasks-vision";
 import type { RewardLevel } from "../../types/reward";
 import Button from "../ui/Button";
 import {
   addVote,
-  ALL_REWARD_LEVELS,
   canTriggerReward,
   evaluateScores,
-  GESTURE_V2_REWARD_LEVELS,
+  evaluateGestureFrame,
+  type FrameDecision,
   GESTURE_LABELS,
   getStableLevel,
   LEGACY_GESTURE_LABELS,
@@ -26,6 +26,10 @@ const DEFAULT_WRITTEN_MODEL_URL = "/models/mnist-opencv-experiment/model.json";
 const MEDIAPIPE_WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm";
 const MEDIAPIPE_HAND_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/latest/hand_landmarker.task";
 
+const MEDIAPIPE_GESTURE_MODEL_URL = "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task";
+
+type GestureDetector = GestureRecognizer | HandLandmarker;
+
 interface WebcamScannerProps {
   onRewardDetected: (level: RewardLevel) => void;
   unlockedCount: number;
@@ -38,7 +42,8 @@ type ScannerMessage = {
 
 type GestureModelProfile = {
   labels: readonly string[];
-  rewardLevels: readonly RewardLevel[];
+  useOpenPalm: boolean;
+  instructions: string;
   defaultModelUrl: string;
   prompt: string;
   backgroundPrompt: string;
@@ -48,7 +53,8 @@ function gestureModelProfile(): GestureModelProfile {
   if (import.meta.env.VITE_GESTURE_MODEL_PROFILE === "legacy") {
     return {
       labels: LEGACY_GESTURE_LABELS,
-      rewardLevels: ALL_REWARD_LEVELS,
+      useOpenPalm: false,
+      instructions: "Show one number from 1 to 5 with your hand.",
       defaultModelUrl: DEFAULT_LEGACY_GESTURE_MODEL_URL,
       prompt: "Show one number hand sign inside the box 🌱",
       backgroundPrompt: "Show one number hand sign inside the box.",
@@ -56,11 +62,35 @@ function gestureModelProfile(): GestureModelProfile {
   }
   return {
     labels: GESTURE_LABELS,
-    rewardLevels: GESTURE_V2_REWARD_LEVELS,
+    useOpenPalm: true,
+    instructions: "Thumbs up = 1, V sign = 2, OK = 3, fist = 4, open palm = 5.",
     defaultModelUrl: DEFAULT_GESTURE_MODEL_URL,
-    prompt: "Show thumbs up, a V sign, an OK gesture, or a closed fist 🌱",
-    backgroundPrompt: "Show one of the four gesture signs inside the box.",
+    prompt: "Show thumbs up, a V sign, OK, a fist, or an open palm 🌱",
+    backgroundPrompt: "Show one hand. For 5, face your palm toward the camera and spread your fingers.",
   };
+}
+
+async function createGestureDetector(): Promise<GestureDetector> {
+  const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
+  const options = {
+    runningMode: "VIDEO",
+    minHandDetectionConfidence: 0.6,
+    minHandPresenceConfidence: 0.6,
+    minTrackingConfidence: 0.6,
+  } as const;
+  if (gestureModelProfile().useOpenPalm) {
+    // One pass produces both the Open_Palm prediction and V2's 21 landmarks.
+    return GestureRecognizer.createFromOptions(vision, {
+      ...options,
+      baseOptions: { modelAssetPath: MEDIAPIPE_GESTURE_MODEL_URL },
+      numHands: 2, // Detect a second hand so ambiguous frames can be rejected.
+    });
+  }
+  return HandLandmarker.createFromOptions(vision, {
+    ...options,
+    baseOptions: { modelAssetPath: MEDIAPIPE_HAND_MODEL_URL },
+    numHands: 1,
+  });
 }
 
 function labelsForMode(mode: ScannerMode) {
@@ -107,7 +137,8 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const classifierRef = useRef<tf.LayersModel | null>(null);
-  const handLandmarkerRef = useRef<HandLandmarker | null>(null);
+  const gestureDetectorRef = useRef<GestureDetector | null>(null);
+  const lastGestureFrameRef = useRef(-1);
   const preprocessCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const frameRequestRef = useRef<number | null>(null);
   const scanLoopRef = useRef<() => void>(() => undefined);
@@ -144,8 +175,9 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
       frameRequestRef.current = null;
     }
 
-    handLandmarkerRef.current?.close();
-    handLandmarkerRef.current = null;
+    gestureDetectorRef.current?.close();
+    gestureDetectorRef.current = null;
+    lastGestureFrameRef.current = -1;
     classifierRef.current?.dispose();
     classifierRef.current = null;
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -170,18 +202,28 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
     if (!isScanningRef.current || !video || !classifier || video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
 
     const activeMode = scanModeRef.current;
-    let scores: number[];
+    const sessionId = sessionIdRef.current;
+    let decision: FrameDecision;
     if (activeMode === "gesture") {
-      const result = handLandmarkerRef.current?.detectForVideo(video, performance.now());
-      const features = result?.landmarks[0] ? normalizeHandLandmarks(result.landmarks[0]) : null;
-      if (!features) {
-        votesRef.current = addVote(votesRef.current, null);
+      const detector = gestureDetectorRef.current;
+      if (!detector || video.currentTime === lastGestureFrameRef.current) return;
+      lastGestureFrameRef.current = video.currentTime;
+      const result = detector instanceof GestureRecognizer
+        ? detector.recognizeForVideo(video, performance.now())
+        : { ...detector.detectForVideo(video, performance.now()), gestures: null };
+      const hand = result.landmarks.length === 1 ? result.landmarks[0] : undefined;
+      const features = hand && normalizeHandLandmarks(hand);
+      if (!hand || !features) {
+        votesRef.current = [];
         setDetectedLevel(null);
         setDetectedConfidence(0);
         setMessage({ tone: "neutral", text: "Show one hand clearly inside the box." });
         return;
       }
-      scores = await predictScores(classifier, tf.tensor2d(features, [1, features.length]));
+      const scores = await predictScores(classifier, tf.tensor2d(features, [1, features.length]));
+      decision = result.gestures
+        ? evaluateGestureFrame(scores, hand, result.gestures[0]?.[0], result.handedness[0]?.[0]?.categoryName)
+        : evaluateScores(LEGACY_GESTURE_LABELS, scores);
     } else {
       const canvas = preprocessCanvasRef.current ?? document.createElement("canvas");
       preprocessCanvasRef.current = canvas;
@@ -193,15 +235,11 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
         setMessage({ tone: "neutral", text: prepared.reason });
         return;
       }
-      scores = await predictScores(classifier, tf.tensor4d(prepared.inputValues, [1, 28, 28, 1]));
+      const scores = await predictScores(classifier, tf.tensor4d(prepared.inputValues, [1, 28, 28, 1]));
+      decision = evaluateScores(MNIST_WRITTEN_DIGIT_LABELS, scores, MNIST_WRITTEN_SCORE_CONFIG);
     }
 
-    if (!isScanningRef.current) return;
-    const decision = evaluateScores(
-      labelsForMode(activeMode),
-      scores,
-      activeMode === "written" ? MNIST_WRITTEN_SCORE_CONFIG : SCANNER_CONFIG,
-    );
+    if (!isScanningRef.current || sessionId !== sessionIdRef.current) return;
     votesRef.current = addVote(votesRef.current, decision.kind === "candidate" ? decision.level : null);
 
     if (decision.kind === "candidate") {
@@ -220,10 +258,8 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
       }
     }
 
-    const stableLevel = getStableLevel(
-      votesRef.current,
-      activeMode === "gesture" ? gestureModelProfile().rewardLevels : ALL_REWARD_LEVELS,
-    );
+    const stableLevel = getStableLevel(votesRef.current);
+    if (activeMode === "gesture" && (decision.kind !== "candidate" || decision.level !== stableLevel)) return;
     if (!canTriggerReward(stableLevel, hasRewardedRef.current, cooldownUntilRef.current, Date.now())) return;
 
     if (stableLevel > unlockedCountRef.current) {
@@ -241,14 +277,18 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
   }, [stopScanning]);
 
   scanLoopRef.current = () => {
+    const sessionId = sessionIdRef.current;
     void handleFrame()
       .catch((scanError: unknown) => {
+        if (sessionId !== sessionIdRef.current) return;
         console.error("[WebcamScanner] prediction error:", scanError);
         setError("The scanner had trouble reading that frame. Please restart it.");
         stopScanning();
       })
       .finally(() => {
-        if (isScanningRef.current) frameRequestRef.current = window.requestAnimationFrame(() => scanLoopRef.current());
+        if (isScanningRef.current && sessionId === sessionIdRef.current) {
+          frameRequestRef.current = window.requestAnimationFrame(() => scanLoopRef.current());
+        }
       });
   };
 
@@ -258,24 +298,16 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
     const selectedMode = mode;
     let pendingStream: MediaStream | null = null;
     let pendingClassifier: tf.LayersModel | null = null;
-    let pendingHandLandmarker: HandLandmarker | null = null;
+    let pendingDetector: GestureDetector | null = null;
     setError(null);
     setIsLoading(true);
     setMessage({ tone: "neutral", text: "Loading your custom scanner…" });
 
     try {
       pendingClassifier = await loadClassifier(selectedMode);
-      if (selectedMode === "gesture") {
-        const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
-        pendingHandLandmarker = await HandLandmarker.createFromOptions(vision, {
-          baseOptions: { modelAssetPath: MEDIAPIPE_HAND_MODEL_URL },
-          runningMode: "VIDEO",
-          numHands: 1,
-          minHandDetectionConfidence: 0.6,
-          minHandPresenceConfidence: 0.6,
-          minTrackingConfidence: 0.6,
-        });
-      }
+      if (sessionId !== sessionIdRef.current) return;
+      if (selectedMode === "gesture") pendingDetector = await createGestureDetector();
+      if (sessionId !== sessionIdRef.current) return;
       pendingStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 640 } }, audio: false });
       if (sessionId !== sessionIdRef.current) return;
 
@@ -287,8 +319,8 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
 
       classifierRef.current = pendingClassifier;
       pendingClassifier = null;
-      handLandmarkerRef.current = pendingHandLandmarker;
-      pendingHandLandmarker = null;
+      gestureDetectorRef.current = pendingDetector;
+      pendingDetector = null;
       streamRef.current = pendingStream;
       pendingStream = null;
       scanModeRef.current = selectedMode;
@@ -306,7 +338,7 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
         stopScanning();
       }
     } finally {
-      pendingHandLandmarker?.close();
+      pendingDetector?.close();
       pendingClassifier?.dispose();
       pendingStream?.getTracks().forEach((track) => track.stop());
       if (sessionId === sessionIdRef.current) setIsLoading(false);
@@ -340,7 +372,7 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
             </button>
           </fieldset>
           <p className="text-sm text-soil-brown/80 text-center px-4 font-fredoka">
-            {mode === "gesture" ? "Thumbs up = 1, V sign = 2, OK gesture = 3, closed fist = 4." : "Write one number from 1 to 5 on a hand, then show it to the camera."}
+            {mode === "gesture" ? gestureModelProfile().instructions : "Write one number from 1 to 5 on a hand, then show it to the camera."}
           </p>
           <Button variant="primary" onClick={() => void startScanning()} disabled={isLoading} className="w-full py-3" aria-describedby={error ? "scanner-error" : "scanner-status"}>
             {isLoading ? "Loading Scanner…" : "Start Scanner"}

@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "test": "node --test --experimental-strip-types tests/prototypeGestureLogic.test.ts",
+    "test": "node --test --experimental-strip-types tests/prototypeGestureLogic.test.ts tests/worldSettings.test.ts tests/dashboardAudio.test.ts",
     "lint": "oxlint",
     "preview": "vite preview"
   },
