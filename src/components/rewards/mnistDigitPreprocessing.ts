@@ -1,282 +1,406 @@
-const WORKING_SIZE = 256;
-const MNIST_SIZE = 28;
-const INNER_DIGIT_SIZE = 20;
-
-export type MnistDigitPreprocessResult =
-  | { kind: "accepted"; inputValues: Float32Array; cropDescription: string }
-  | { kind: "rejected"; reason: string };
-
-type Component = {
-  area: number;
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
-};
-
-function clamp(value: number, minimum: number, maximum: number) {
-  return Math.min(maximum, Math.max(minimum, value));
+export interface PreprocessSuccess {
+  kind: "success";
+  inputValues: Float32Array;
+  debug: {
+    contrast: number;
+    otsuThreshold: number;
+    inkPixelCount: number;
+    inkRatio: number;
+    bbox: { x: number; y: number; w: number; h: number };
+    centerOfMass: { cx: number; cy: number };
+    shift: { dx: number; dy: number };
+    previewCanvas?: HTMLCanvasElement;
+  };
 }
 
-function toGrayscale(rgba: Uint8ClampedArray) {
-  const grayscale = new Uint8Array(rgba.length / 4);
-  for (let index = 0; index < grayscale.length; index += 1) {
-    const rgbaIndex = index * 4;
-    grayscale[index] = Math.round(
-      rgba[rgbaIndex] * 0.299 + rgba[rgbaIndex + 1] * 0.587 + rgba[rgbaIndex + 2] * 0.114,
-    );
+export interface PreprocessRejected {
+  kind: "rejected";
+  reason: string;
+  debug?: {
+    contrast?: number;
+    otsuThreshold?: number;
+    inkPixelCount?: number;
+    inkRatio?: number;
+  };
+}
+
+export type PreprocessResult = PreprocessSuccess | PreprocessRejected;
+
+// Reusable canvas elements to prevent allocation churn in high-FPS loops
+let highResCanvas: HTMLCanvasElement | null = null;
+let digit28Canvas: HTMLCanvasElement | null = null;
+
+/**
+ * Calculates Otsu's optimal bimodal threshold from a 256-bin grayscale histogram.
+ */
+function computeOtsuThreshold(histogram: Int32Array, totalPixels: number): number {
+  let sumAll = 0;
+  for (let i = 0; i < 256; i++) {
+    sumAll += i * histogram[i];
   }
-  return grayscale;
+
+  let sumBackground = 0;
+  let weightBackground = 0;
+  let maxVariance = 0;
+  let threshold = 128;
+
+  for (let t = 0; t < 256; t++) {
+    weightBackground += histogram[t];
+    if (weightBackground === 0) continue;
+
+    const weightForeground = totalPixels - weightBackground;
+    if (weightForeground === 0) break;
+
+    sumBackground += t * histogram[t];
+
+    const meanBackground = sumBackground / weightBackground;
+    const meanForeground = (sumAll - sumBackground) / weightForeground;
+
+    const varianceBetween =
+      weightBackground * weightForeground * Math.pow(meanBackground - meanForeground, 2);
+
+    if (varianceBetween > maxVariance) {
+      maxVariance = varianceBetween;
+      threshold = t;
+    }
+  }
+
+  return threshold;
 }
 
-function gaussianBlur(source: Uint8Array, width: number, height: number) {
-  const result = new Uint8Array(source.length);
-  const kernel = [1, 4, 6, 4, 1];
-  for (let y = 0; y < height; y += 1) {
-    for (let x = 0; x < width; x += 1) {
-      let sum = 0;
-      for (let kernelY = -2; kernelY <= 2; kernelY += 1) {
-        for (let kernelX = -2; kernelX <= 2; kernelX += 1) {
-          const sourceX = clamp(x + kernelX, 0, width - 1);
-          const sourceY = clamp(y + kernelY, 0, height - 1);
-          sum += source[sourceY * width + sourceX] * kernel[kernelX + 2] * kernel[kernelY + 2];
+/**
+ * Preprocesses a camera frame of a handwritten digit according to canonical MNIST conventions:
+ * 1. High-resolution center crop (72% ROI) at 224x224.
+ * 2. Grayscale conversion + 3x3 Gaussian smoothing.
+ * 3. Otsu thresholding with dynamic polarity determination (ink is minority class).
+ * 4. Noise cleanup & stroke density validation.
+ * 5. Bounding box extraction and aspect-preserving scaling to 20x20.
+ * 6. Placement in 28x28 frame and translation by Center-of-Mass (COM) to (14, 14).
+ * 7. Normalization to Float32Array in [0, 1].
+ */
+export function preprocessMnistWrittenDigit(
+  video: HTMLVideoElement,
+  previewCanvas?: HTMLCanvasElement | null
+): PreprocessResult {
+  const vWidth = video.videoWidth;
+  const vHeight = video.videoHeight;
+
+  if (!vWidth || !vHeight) {
+    return { kind: "rejected", reason: "Camera frame is not ready." };
+  }
+
+  // Allocate reusable canvases
+  if (!highResCanvas) {
+    highResCanvas = document.createElement("canvas");
+    highResCanvas.width = 224;
+    highResCanvas.height = 224;
+  }
+  if (!digit28Canvas) {
+    digit28Canvas = document.createElement("canvas");
+    digit28Canvas.width = 28;
+    digit28Canvas.height = 28;
+  }
+
+  const ctx224 = highResCanvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx224) {
+    return { kind: "rejected", reason: "Canvas 2D context unavailable." };
+  }
+
+  // Step 1: Center square ROI crop (matching visible 72% bounding box guide)
+  const minDim = Math.min(vWidth, vHeight);
+  const cropSize = minDim * 0.72;
+  const sx = (vWidth - cropSize) / 2;
+  const sy = (vHeight - cropSize) / 2;
+
+  ctx224.drawImage(video, sx, sy, cropSize, cropSize, 0, 0, 224, 224);
+
+  const imgData = ctx224.getImageData(0, 0, 224, 224);
+  const data = imgData.data;
+  const numPixels = 224 * 224;
+
+  const rawGrays = new Uint8Array(numPixels);
+  const blurredGrays = new Uint8Array(numPixels);
+  const histogram = new Int32Array(256);
+
+  let minGray = 255;
+  let maxGray = 0;
+
+  // Step 2a: Convert to ITU-R BT.601 Grayscale
+  for (let i = 0; i < numPixels; i++) {
+    const idx = i * 4;
+    const r = data[idx];
+    const g = data[idx + 1];
+    const b = data[idx + 2];
+    const gray = Math.round(0.299 * r + 0.587 * g + 0.114 * b);
+    rawGrays[i] = gray;
+    if (gray < minGray) minGray = gray;
+    if (gray > maxGray) maxGray = gray;
+  }
+
+  const contrast = maxGray - minGray;
+  if (contrast < 28) {
+    return {
+      kind: "rejected",
+      reason: "Show one handwritten number clearly inside the box 🌱",
+      debug: { contrast },
+    };
+  }
+
+  // Step 2b: 3x3 Gaussian smoothing to reduce sensor noise:
+  // Kernel: [1 2 1; 2 4 2; 1 2 1] / 16
+  for (let y = 1; y < 223; y++) {
+    const yOffset = y * 224;
+    for (let x = 1; x < 223; x++) {
+      const sum =
+        rawGrays[yOffset - 224 + (x - 1)] * 1 +
+        rawGrays[yOffset - 224 + x] * 2 +
+        rawGrays[yOffset - 224 + (x + 1)] * 1 +
+        rawGrays[yOffset + (x - 1)] * 2 +
+        rawGrays[yOffset + x] * 4 +
+        rawGrays[yOffset + (x + 1)] * 2 +
+        rawGrays[yOffset + 224 + (x - 1)] * 1 +
+        rawGrays[yOffset + 224 + x] * 2 +
+        rawGrays[yOffset + 224 + (x + 1)] * 1;
+      const smoothed = sum >> 4;
+      blurredGrays[yOffset + x] = smoothed;
+      histogram[smoothed]++;
+    }
+  }
+
+  // Step 3: Otsu optimal bimodal thresholding
+  const otsuThreshold = computeOtsuThreshold(histogram, 222 * 222);
+
+  // Step 4: Automatic Polarity Detection
+  // In writing, ink is the minority pixel class (< 35% of frame)
+  let countBelow = 0;
+  let countAbove = 0;
+  for (let y = 2; y < 222; y++) {
+    const offset = y * 224;
+    for (let x = 2; x < 222; x++) {
+      if (blurredGrays[offset + x] < otsuThreshold) {
+        countBelow++;
+      } else {
+        countAbove++;
+      }
+    }
+  }
+
+  // Determine which side is ink (minority class)
+  const isDarkInk = countBelow <= countAbove;
+  const inkMask = new Uint8Array(numPixels);
+  let rawInkCount = 0;
+
+  for (let y = 2; y < 222; y++) {
+    const offset = y * 224;
+    for (let x = 2; x < 222; x++) {
+      const val = blurredGrays[offset + x];
+      const isInk = isDarkInk ? val < otsuThreshold : val >= otsuThreshold;
+      if (isInk) {
+        inkMask[offset + x] = 1;
+        rawInkCount++;
+      }
+    }
+  }
+
+  const inkRatio = rawInkCount / numPixels;
+
+  // Step 5: Density and sanity checks
+  // Must have enough ink pixels (not empty) and not too much ink (not covered/black scene)
+  if (rawInkCount < 45 || inkRatio < 0.001) {
+    return {
+      kind: "rejected",
+      reason: "Show one handwritten number inside the box 🌱",
+      debug: { contrast, otsuThreshold, inkPixelCount: rawInkCount, inkRatio },
+    };
+  }
+
+  if (inkRatio > 0.42) {
+    return {
+      kind: "rejected",
+      reason: "Too dark or cluttered. Show one clear number on clean paper 🌱",
+      debug: { contrast, otsuThreshold, inkPixelCount: rawInkCount, inkRatio },
+    };
+  }
+
+  // Step 6: Find bounding box of ink pixels, ignoring single isolated noise specks
+  let minX = 224;
+  let maxX = 0;
+  let minY = 224;
+  let maxY = 0;
+  let validInkCount = 0;
+
+  for (let y = 3; y < 221; y++) {
+    const offset = y * 224;
+    for (let x = 3; x < 221; x++) {
+      if (inkMask[offset + x] === 1) {
+        // Simple 4-neighbor check to reject isolated single-pixel salt noise
+        const neighbors =
+          inkMask[offset - 224 + x] +
+          inkMask[offset + 224 + x] +
+          inkMask[offset + x - 1] +
+          inkMask[offset + x + 1];
+        if (neighbors >= 1) {
+          validInkCount++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
         }
       }
-      result[y * width + x] = Math.round(sum / 256);
     }
   }
-  return result;
-}
 
-function otsuThreshold(source: Uint8Array) {
-  const histogram = new Uint32Array(256);
-  source.forEach((value) => { histogram[value] += 1; });
-  const total = source.length;
-  let totalIntensity = 0;
-  histogram.forEach((count, value) => { totalIntensity += value * count; });
+  if (validInkCount < 40 || maxX <= minX || maxY <= minY) {
+    return {
+      kind: "rejected",
+      reason: "Show one handwritten number inside the box 🌱",
+      debug: { contrast, otsuThreshold, inkPixelCount: validInkCount, inkRatio },
+    };
+  }
 
-  let backgroundWeight = 0;
-  let backgroundIntensity = 0;
-  let bestVariance = -1;
-  let bestThreshold = 0;
-  for (let threshold = 0; threshold < 256; threshold += 1) {
-    backgroundWeight += histogram[threshold];
-    if (backgroundWeight === 0) continue;
-    const foregroundWeight = total - backgroundWeight;
-    if (foregroundWeight === 0) break;
-    backgroundIntensity += threshold * histogram[threshold];
-    const backgroundMean = backgroundIntensity / backgroundWeight;
-    const foregroundMean = (totalIntensity - backgroundIntensity) / foregroundWeight;
-    const variance = backgroundWeight * foregroundWeight * (backgroundMean - foregroundMean) ** 2;
-    if (variance > bestVariance) {
-      bestVariance = variance;
-      bestThreshold = threshold;
+  const bboxW = maxX - minX + 1;
+  const bboxH = maxY - minY + 1;
+
+  // If bounding box is abnormally tiny or stretched like a line
+  if (bboxW < 8 && bboxH < 8) {
+    return {
+      kind: "rejected",
+      reason: "Bring the number a little closer 🌱",
+      debug: { contrast, otsuThreshold, inkPixelCount: validInkCount, inkRatio },
+    };
+  }
+
+  // Step 7: Create 20x20 scaled digit inside temporary canvas preserving aspect ratio
+  // MNIST digits fit within a 20x20 box inside the 28x28 image
+  const scale = 20 / Math.max(bboxW, bboxH);
+  const targetW = Math.max(1, Math.round(bboxW * scale));
+  const targetH = Math.max(1, Math.round(bboxH * scale));
+
+  // Extract ink bounding box as clean black-background white-stroke image
+  const cropCanvas = document.createElement("canvas");
+  cropCanvas.width = bboxW;
+  cropCanvas.height = bboxH;
+  const cropCtx = cropCanvas.getContext("2d");
+  if (!cropCtx) {
+    return { kind: "rejected", reason: "Canvas context error" };
+  }
+
+  const cropImgData = cropCtx.createImageData(bboxW, bboxH);
+  const cropPixels = cropImgData.data;
+
+  for (let y = 0; y < bboxH; y++) {
+    const srcY = minY + y;
+    const srcOffset = srcY * 224;
+    for (let x = 0; x < bboxW; x++) {
+      const srcX = minX + x;
+      const dstIdx = (y * bboxW + x) * 4;
+      const isInk = inkMask[srcOffset + srcX] === 1;
+      // White stroke (255) on black background (0)
+      const val = isInk ? 255 : 0;
+      cropPixels[dstIdx] = val;
+      cropPixels[dstIdx + 1] = val;
+      cropPixels[dstIdx + 2] = val;
+      cropPixels[dstIdx + 3] = 255;
     }
   }
-  return bestThreshold;
-}
+  cropCtx.putImageData(cropImgData, 0, 0);
 
-function erode(source: Uint8Array, width: number, height: number) {
-  const result = new Uint8Array(source.length);
-  for (let y = 1; y < height - 1; y += 1) {
-    for (let x = 1; x < width - 1; x += 1) {
-      let allForeground = true;
-      for (let offsetY = -1; offsetY <= 1 && allForeground; offsetY += 1) {
-        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-          if (source[(y + offsetY) * width + x + offsetX] === 0) {
-            allForeground = false;
-            break;
-          }
-        }
-      }
-      result[y * width + x] = allForeground ? 255 : 0;
-    }
+  // Clear 28x28 canvas to black
+  const ctx28 = digit28Canvas.getContext("2d");
+  if (!ctx28) {
+    return { kind: "rejected", reason: "Canvas context error" };
   }
-  return result;
-}
+  ctx28.fillStyle = "black";
+  ctx28.fillRect(0, 0, 28, 28);
 
-function dilate(source: Uint8Array, width: number, height: number) {
-  const result = new Uint8Array(source.length);
-  for (let y = 1; y < height - 1; y += 1) {
-    for (let x = 1; x < width - 1; x += 1) {
-      let anyForeground = false;
-      for (let offsetY = -1; offsetY <= 1 && !anyForeground; offsetY += 1) {
-        for (let offsetX = -1; offsetX <= 1; offsetX += 1) {
-          if (source[(y + offsetY) * width + x + offsetX] !== 0) {
-            anyForeground = true;
-            break;
-          }
-        }
-      }
-      result[y * width + x] = anyForeground ? 255 : 0;
-    }
-  }
-  return result;
-}
+  // Initial placement centered in 20x20 area (padded by 4 pixels)
+  const initialX = Math.round(4 + (20 - targetW) / 2);
+  const initialY = Math.round(4 + (20 - targetH) / 2);
 
-function openThenClose(source: Uint8Array, width: number, height: number) {
-  return erode(dilate(dilate(erode(source, width, height), width, height), width, height), width, height);
-}
+  ctx28.imageSmoothingEnabled = true;
+  ctx28.imageSmoothingQuality = "high";
+  ctx28.drawImage(cropCanvas, 0, 0, bboxW, bboxH, initialX, initialY, targetW, targetH);
 
-function findComponents(source: Uint8Array, width: number, height: number) {
-  const visited = new Uint8Array(source.length);
-  const queue = new Int32Array(source.length);
-  const components: Component[] = [];
-  const directions = [-1, 0, 1];
-  for (let start = 0; start < source.length; start += 1) {
-    if (source[start] === 0 || visited[start] !== 0) continue;
-    let head = 0;
-    let tail = 0;
-    queue[tail++] = start;
-    visited[start] = 1;
-    let area = 0;
-    let left = width;
-    let top = height;
-    let right = 0;
-    let bottom = 0;
-    while (head < tail) {
-      const current = queue[head++];
-      const x = current % width;
-      const y = Math.floor(current / width);
-      area += 1;
-      left = Math.min(left, x);
-      right = Math.max(right, x);
-      top = Math.min(top, y);
-      bottom = Math.max(bottom, y);
-      for (const offsetY of directions) {
-        for (const offsetX of directions) {
-          if (offsetX === 0 && offsetY === 0) continue;
-          const nextX = x + offsetX;
-          const nextY = y + offsetY;
-          if (nextX < 0 || nextX >= width || nextY < 0 || nextY >= height) continue;
-          const next = nextY * width + nextX;
-          if (source[next] !== 0 && visited[next] === 0) {
-            visited[next] = 1;
-            queue[tail++] = next;
-          }
-        }
-      }
-    }
-    components.push({ area, left, top, right, bottom });
-  }
-  return components;
-}
-
-function binaryCanvas(source: Uint8Array, width: number, height: number) {
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  if (!context) throw new Error("Unable to create an image-processing canvas.");
-  const imageData = context.createImageData(width, height);
-  for (let index = 0; index < source.length; index += 1) {
-    const rgbaIndex = index * 4;
-    const value = source[index];
-    imageData.data[rgbaIndex] = value;
-    imageData.data[rgbaIndex + 1] = value;
-    imageData.data[rgbaIndex + 2] = value;
-    imageData.data[rgbaIndex + 3] = 255;
-  }
-  context.putImageData(imageData, 0, 0);
-  return canvas;
-}
-
-function centerDigit(source: Uint8Array, width: number, height: number, component: Component) {
-  const padding = Math.max(6, Math.round(Math.max(width, height) * 0.2));
-  const left = Math.max(0, component.left - padding);
-  const top = Math.max(0, component.top - padding);
-  const right = Math.min(width - 1, component.right + padding);
-  const bottom = Math.min(height - 1, component.bottom + padding);
-  const cropWidth = right - left + 1;
-  const cropHeight = bottom - top + 1;
-  const cropped = new Uint8Array(cropWidth * cropHeight);
-  for (let y = 0; y < cropHeight; y += 1) {
-    cropped.set(source.slice((top + y) * width + left, (top + y) * width + left + cropWidth), y * cropWidth);
-  }
-  const sourceCanvas = binaryCanvas(cropped, cropWidth, cropHeight);
-  const canvas = document.createElement("canvas");
-  canvas.width = MNIST_SIZE;
-  canvas.height = MNIST_SIZE;
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context) throw new Error("Unable to create the MNIST canvas.");
-  const scale = INNER_DIGIT_SIZE / Math.max(component.right - component.left + 1, component.bottom - component.top + 1);
-  const scaledWidth = Math.max(1, Math.round((component.right - component.left + 1) * scale));
-  const scaledHeight = Math.max(1, Math.round((component.bottom - component.top + 1) * scale));
-  context.imageSmoothingEnabled = true;
-  context.drawImage(sourceCanvas, 0, 0, cropWidth, cropHeight, (MNIST_SIZE - scaledWidth) / 2, (MNIST_SIZE - scaledHeight) / 2, scaledWidth, scaledHeight);
-
-  const firstPass = context.getImageData(0, 0, MNIST_SIZE, MNIST_SIZE).data;
-  let mass = 0;
+  // Step 8: Center of Mass (COM) Calculation & Centering at (14, 14)
+  const data28 = ctx28.getImageData(0, 0, 28, 28).data;
+  let sumMass = 0;
   let sumX = 0;
   let sumY = 0;
-  for (let y = 0; y < MNIST_SIZE; y += 1) {
-    for (let x = 0; x < MNIST_SIZE; x += 1) {
-      const value = firstPass[(y * MNIST_SIZE + x) * 4];
-      mass += value;
-      sumX += x * value;
-      sumY += y * value;
+
+  for (let y = 0; y < 28; y++) {
+    for (let x = 0; x < 28; x++) {
+      const mass = data28[(y * 28 + x) * 4]; // R channel represents grayscale
+      if (mass > 0) {
+        sumMass += mass;
+        sumX += x * mass;
+        sumY += y * mass;
+      }
     }
   }
-  if (mass === 0) throw new Error("No digit pixels remain after centering.");
-  const shifted = document.createElement("canvas");
-  shifted.width = MNIST_SIZE;
-  shifted.height = MNIST_SIZE;
-  const shiftedContext = shifted.getContext("2d", { willReadFrequently: true });
-  if (!shiftedContext) throw new Error("Unable to center the MNIST canvas.");
-  shiftedContext.imageSmoothingEnabled = true;
-  shiftedContext.drawImage(canvas, MNIST_SIZE / 2 - sumX / mass, MNIST_SIZE / 2 - sumY / mass);
-  const centered = shiftedContext.getImageData(0, 0, MNIST_SIZE, MNIST_SIZE).data;
-  const values = new Float32Array(MNIST_SIZE * MNIST_SIZE);
-  for (let index = 0; index < values.length; index += 1) values[index] = centered[index * 4] / 255;
-  return values;
-}
 
-/** Browser-compatible equivalent of the experimental OpenCV digit pipeline. */
-export function preprocessMnistWrittenDigit(video: HTMLVideoElement, canvas: HTMLCanvasElement): MnistDigitPreprocessResult {
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  if (!context || !video.videoWidth || !video.videoHeight) return { kind: "rejected", reason: "Camera frame is unavailable" };
+  let dx = 0;
+  let dy = 0;
+  let cx = 14;
+  let cy = 14;
 
-  const insetX = Math.round(video.videoWidth * 0.12);
-  const insetY = Math.round(video.videoHeight * 0.12);
-  const sourceWidth = video.videoWidth - insetX * 2;
-  const sourceHeight = video.videoHeight - insetY * 2;
-  canvas.width = WORKING_SIZE;
-  canvas.height = WORKING_SIZE;
-  // No horizontal mirror: MNIST expects normal left-to-right paper writing.
-  context.drawImage(video, insetX, insetY, sourceWidth, sourceHeight, 0, 0, WORKING_SIZE, WORKING_SIZE);
-  const grayscale = toGrayscale(context.getImageData(0, 0, WORKING_SIZE, WORKING_SIZE).data);
-  const blurred = gaussianBlur(grayscale, WORKING_SIZE, WORKING_SIZE);
-  const threshold = otsuThreshold(blurred);
-  const binary = new Uint8Array(blurred.length);
-  for (let index = 0; index < binary.length; index += 1) binary[index] = blurred[index] <= threshold ? 255 : 0;
-  const cleaned = openThenClose(binary, WORKING_SIZE, WORKING_SIZE);
-  const inkArea = cleaned.reduce((count, value) => count + (value !== 0 ? 1 : 0), 0);
-  const totalArea = WORKING_SIZE * WORKING_SIZE;
-  if (inkArea < totalArea * 0.003) return { kind: "rejected", reason: "No digit detected" };
-  if (inkArea > totalArea * 0.62) return { kind: "rejected", reason: "Ink area too large" };
+  if (sumMass > 0) {
+    cx = sumX / sumMass;
+    cy = sumY / sumMass;
+    dx = Math.round(14 - cx);
+    dy = Math.round(14 - cy);
 
-  const minimumArea = totalArea * 0.008;
-  const maximumArea = totalArea * 0.5;
-  const borderMargin = Math.max(3, Math.round(WORKING_SIZE * 0.02));
-  const components = findComponents(cleaned, WORKING_SIZE, WORKING_SIZE);
-  const candidates = components.filter((component) => {
-    const width = component.right - component.left + 1;
-    const height = component.bottom - component.top + 1;
-    const ratio = width / height;
-    return component.area >= minimumArea && component.area <= maximumArea && width >= 10 && height >= 12 && ratio >= 0.1 && ratio <= 3.5;
-  }).sort((first, second) => second.area - first.area);
-  if (!candidates.length) return { kind: "rejected", reason: "Digit too small" };
-  const digit = candidates[0];
-  const touchesBorder = digit.left <= borderMargin || digit.top <= borderMargin || digit.right >= WORKING_SIZE - borderMargin || digit.bottom >= WORKING_SIZE - borderMargin;
-  if (touchesBorder) return { kind: "rejected", reason: "Digit touches border" };
-  if (candidates[1] && candidates[1].area >= digit.area * 0.35) return { kind: "rejected", reason: "Multiple marks detected" };
-  const digitWidth = digit.right - digit.left + 1;
-  const digitHeight = digit.bottom - digit.top + 1;
-  if (digit.area / (digitWidth * digitHeight) < 0.035) return { kind: "rejected", reason: "Digit too faint" };
+    // Limit shift within safe range to prevent clipping
+    dx = Math.max(-4, Math.min(4, dx));
+    dy = Math.max(-4, Math.min(4, dy));
+
+    if (dx !== 0 || dy !== 0) {
+      // Re-draw with COM shift applied
+      const temp28 = document.createElement("canvas");
+      temp28.width = 28;
+      temp28.height = 28;
+      const tempCtx = temp28.getContext("2d");
+      if (tempCtx) {
+        tempCtx.drawImage(digit28Canvas, 0, 0);
+        ctx28.fillStyle = "black";
+        ctx28.fillRect(0, 0, 28, 28);
+        ctx28.drawImage(temp28, dx, dy);
+      }
+    }
+  }
+
+  // Step 9: Convert final 28x28 canvas to Float32Array in [0, 1]
+  const finalData = ctx28.getImageData(0, 0, 28, 28).data;
+  const inputValues = new Float32Array(28 * 28);
+
+  for (let i = 0; i < 28 * 28; i++) {
+    // Normalize [0..255] to [0..1]
+    const pixelVal = finalData[i * 4] / 255.0;
+    inputValues[i] = pixelVal;
+  }
+
+  // Optional preview update for debug canvas
+  if (previewCanvas) {
+    const pCtx = previewCanvas.getContext("2d");
+    if (pCtx) {
+      previewCanvas.width = 112;
+      previewCanvas.height = 112;
+      pCtx.imageSmoothingEnabled = false; // Nearest-neighbor pixelated display
+      pCtx.drawImage(digit28Canvas, 0, 0, 28, 28, 0, 0, 112, 112);
+    }
+  }
 
   return {
-    kind: "accepted",
-    inputValues: centerDigit(cleaned, WORKING_SIZE, WORKING_SIZE, digit),
-    cropDescription: `unmirrored source crop x=${insetX}, y=${insetY}, ${sourceWidth}×${sourceHeight}; processed at ${WORKING_SIZE}×${WORKING_SIZE} and centered to 28×28`,
+    kind: "success",
+    inputValues,
+    debug: {
+      contrast,
+      otsuThreshold,
+      inkPixelCount: validInkCount,
+      inkRatio,
+      bbox: { x: minX, y: minY, w: bboxW, h: bboxH },
+      centerOfMass: { cx: Math.round(cx * 10) / 10, cy: Math.round(cy * 10) / 10 },
+      shift: { dx, dy },
+      previewCanvas: digit28Canvas,
+    },
   };
 }

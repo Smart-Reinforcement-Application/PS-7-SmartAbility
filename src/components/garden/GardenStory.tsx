@@ -8,7 +8,7 @@ import { CHAPTERS, gardenSettings } from "./gardenSettings";
 import "./gardenStory.css";
 
 const rewardNames: Record<StickerType, string> = {
-  stamp: "Video stamp", confetti: "Balloon cheer", quoteCard: "Character friend", rhyme: "Rhyme time", party: "Cake party",
+  video: "Festival video", stamp: "Video stamp", confetti: "Balloon cheer", quoteCard: "Character friend", rhyme: "Rhyme time", party: "Cake party",
 };
 const preference = "(prefers-reduced-motion: reduce)";
 function subscribeMotion(notify: () => void) {
@@ -27,7 +27,7 @@ export default function GardenStory({ child, covered = false }: StoryProps) {
   const settings = gardenSettings(child.stickerTheme, child.favouriteColor, child.favouriteAnimal);
   const stage = GROWTH[gardenGrowth(child).stage];
   const latest = child.stickerSheet?.at(-1);
-  const label = latest?.payload?.label;
+  const label = latest && "label" in latest.payload ? latest.payload.label : undefined;
   const reward = latest && (typeof label === "string" && label.trim() ? label : rewardNames[latest.type]);
   const [paused, setPaused] = useState(false);
   const [open, setOpen] = useState(false);

@@ -19,6 +19,7 @@ import {
   type ScannerMode,
 } from "./scannerLogic";
 import { preprocessMnistWrittenDigit } from "./mnistDigitPreprocessing";
+import { primeAudio } from "../../utils/audioUnlocker";
 
 const DEFAULT_GESTURE_MODEL_URL = "/models/gesture-v2-prototype/model.json";
 const DEFAULT_LEGACY_GESTURE_MODEL_URL = "/models/gesture/model.json";
@@ -293,6 +294,7 @@ export default function WebcamScanner({ onRewardDetected, unlockedCount }: Webca
   };
 
   const startScanning = async () => {
+    primeAudio();
     stopScanning();
     const sessionId = sessionIdRef.current;
     const selectedMode = mode;
