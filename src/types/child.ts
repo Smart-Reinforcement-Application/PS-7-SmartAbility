@@ -29,6 +29,7 @@ export interface Child {
   age: number;
   favouriteColor: string;
   favouriteAnimal: FavouriteAnimal;
+  petName?: string;
   stickerTheme: StickerTheme;
   culturalInterests: string[];
   gardenStage: GardenStage;

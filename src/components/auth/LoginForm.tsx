@@ -67,6 +67,7 @@ export default function LoginForm({ onSuccess }: LoginFormProps) {
         </p>
         <input
           id="reset-email"
+          aria-label="Email for password reset"
           type="email"
           required
           placeholder="Your email"
@@ -74,9 +75,9 @@ export default function LoginForm({ onSuccess }: LoginFormProps) {
           onChange={(e) => setEmail(e.target.value)}
           className={inputClass}
         />
-        {error && <p className="text-flower-pink text-sm font-fredoka text-center">{error}</p>}
+        {error && <p role="alert" className="text-flower-pink text-sm font-fredoka text-center">{error}</p>}
         {resetSent && (
-          <p className="text-forest-green text-sm font-fredoka text-center">
+          <p role="status" className="text-forest-green text-sm font-fredoka text-center">
             ✅ Check your email for the reset link!
           </p>
         )}

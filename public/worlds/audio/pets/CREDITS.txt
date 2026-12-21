@@ -1,0 +1,63 @@
+YapAway pet audio credits
+
+Two-second greetings and the short cues in the spoken messages are excerpts of the following recordings. Each was cropped, mixed to mono, volume-adjusted and faded. The horse represents the unicorn. The alligator represents the imagined dinosaur.
+
+Rabbit - rabbit-thump-on-soil-edited.wav
+bunnyluvvid
+https://freesound.org/people/bunnyluvvid/sounds/431204
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Fox - Fox Bark.mp3
+KAB707
+https://freesound.org/people/KAB707/sounds/370764
+https://creativecommons.org/licenses/by/3.0/
+
+Owl - Lehtopöllö huhuilee, pöllö / Tawny owl hooting in the spring
+YleArkisto
+https://freesound.org/people/YleArkisto/sounds/243806
+https://creativecommons.org/licenses/by/4.0/
+
+Butterfly - Butterfly Wings Fluttering 1.wav
+FunWithSound
+https://freesound.org/people/FunWithSound/sounds/402781
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Turtle - Audio_6_Underwater vocalizations of Trachemys scripta elegans and their differences among sex–age groups.WAV
+Lu Zhou, Long-Hui Zhao, Handong Li, Tongliang Wang, Haitao Shi, Jichao Wang
+https://frontiersin.figshare.com/articles/media/Audio_6_Underwater_vocalizations_of_Trachemys_scripta_elegans_and_their_differences_among_sex_age_groups_WAV/21548985
+https://creativecommons.org/licenses/by/4.0/
+
+Bird - Bird Whistling, Robin, Single, 13.wav
+InspectorJ
+https://freesound.org/people/InspectorJ/sounds/456440
+https://creativecommons.org/licenses/by/4.0/
+
+Cat - cat meow 02.wav
+Kyster
+https://freesound.org/people/Kyster/sounds/79114
+https://creativecommons.org/licenses/by/4.0/
+
+Dog - Dog Barking, Single, A.wav
+InspectorJ
+https://freesound.org/people/InspectorJ/sounds/406085
+https://creativecommons.org/licenses/by/4.0/
+
+Unicorn - horse's whinny
+Kubuzz
+https://freesound.org/people/Kubuzz/sounds/347036
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Dinosaur - 1F+1M-GatorsBellowingCalusaNatureCenter.mp3
+Astronomica
+https://freesound.org/people/Astronomica/sounds/272408
+https://creativecommons.org/licenses/by/3.0/
+
+Pip - squirrel chatter w city.wav
+Littlebrojay
+https://freesound.org/people/Littlebrojay/sounds/195440
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Speaking voices
+Original YapAway lines rendered offline using Kokoro v1.0 preset voices, with companion-specific pacing and pitch.
+https://huggingface.co/hexgrad/Kokoro-82M
+https://github.com/thewh1teagle/kokoro-onnx

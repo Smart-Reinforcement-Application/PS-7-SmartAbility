@@ -1,52 +1,29 @@
-// src/App.tsx
-import type { ReactElement } from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { useAuth } from "./contexts/AuthContext";
+import { lazy, Suspense, useLayoutEffect } from "react";
+import { BrowserRouter, Navigate, Outlet, Route, Routes, useLocation } from "react-router-dom";
 import LandingPage from "./pages/LandingPage";
-import LoginPage from "./pages/LoginPage";
-import HomePage from "./pages/HomePage";
-import ChildDetailPage from "./pages/ChildDetailPage";
+import { WorldMotion, WorldStatus } from "./components/world/World";
 
-// Protected route wrapper
-function RequireAuth({ children }: { children: ReactElement }) {
-  const { user, loading } = useAuth();
+const AccountLayout = lazy(() => import("./pages/AccountLayout"));
+const LoginPage = lazy(() => import("./pages/LoginPage"));
+const HomePage = lazy(() => import("./pages/HomePage"));
+const ChildDetailPage = lazy(() => import("./pages/ChildDetailPage"));
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-cream-bg flex items-center justify-center">
-        <div className="w-12 h-12 border-4 border-forest-green border-t-transparent rounded-full animate-spin" />
-      </div>
-    );
-  }
-
-  return user ? children : <Navigate to="/login" replace />;
+function VillageLayout() {
+  const { pathname } = useLocation();
+  useLayoutEffect(() => {
+    if (!window.location.hash) window.scrollTo({ top: 0, behavior: "instant" });
+  }, [pathname]);
+  return <WorldMotion><Suspense fallback={<WorldStatus>Loading…</WorldStatus>}><Outlet/></Suspense></WorldMotion>;
 }
 
 export default function App() {
-  return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/" element={<LandingPage />} />
-        <Route path="/login" element={<LoginPage />} />
-        <Route
-          path="/home"
-          element={
-            <RequireAuth>
-              <HomePage />
-            </RequireAuth>
-          }
-        />
-        <Route
-          path="/child/:childId"
-          element={
-            <RequireAuth>
-              <ChildDetailPage />
-            </RequireAuth>
-          }
-        />
-        {/* Fallback to / */}
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-    </BrowserRouter>
-  );
+  return <BrowserRouter><Routes><Route element={<VillageLayout/>}>
+    <Route index element={<LandingPage/>}/>
+    <Route element={<AccountLayout/>}>
+      <Route path="login" element={<LoginPage/>}/>
+      <Route path="home" element={<HomePage/>}/>
+      <Route path="child/:childId" element={<ChildDetailPage/>}/>
+    </Route>
+    <Route path="*" element={<Navigate to="/" replace/>}/>
+  </Route></Routes></BrowserRouter>;
 }
